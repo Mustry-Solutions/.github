@@ -1,0 +1,16 @@
+name: Check Ignition signing
+description: Check the release workflow without signing or accessing credentials.
+inputs:
+  mode:
+    description: single, dual, matrix or unsigned
+    default: single
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        REVISION: ${{ github.action_ref }}
+      run: |
+        python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/signing-yaml" PyYAML==6.0.3
+        PYTHONPATH="$RUNNER_TEMP/signing-yaml" python3 "$GITHUB_ACTION_PATH/check.py" "$MODE" "$REVISION"

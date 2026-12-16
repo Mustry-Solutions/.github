@@ -1,0 +1,77 @@
+name: Sign Ignition modules
+description: Sign each tested unsigned module once with DigiCert KeyLocker and verify the result.
+inputs:
+  directory:
+    description: Directory containing only unsigned modules and unrelated build outputs
+    required: true
+  count:
+    description: Expected number of distinct module targets
+    default: '1'
+  target:
+    description: Distinguish the targets in a build matrix
+    default: modules
+  host:
+    description: KeyLocker host
+    required: true
+  api-key:
+    description: KeyLocker API key
+    required: true
+  client-cert:
+    description: Base64 client certificate
+    required: true
+  client-password:
+    description: Client certificate password
+    required: true
+  alias:
+    description: KeyLocker keypair alias
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate unsigned modules and check for an earlier attempt
+      id: prepare
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        COUNT: ${{ inputs.count }}
+        TARGET: ${{ inputs.target }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        [[ "$TARGET" =~ ^[a-zA-Z0-9._-]+$ ]]
+        work="$RUNNER_TEMP/signing-attempt-$TARGET"
+        mkdir -m 700 "$work"
+        echo "work=$work" >> "$GITHUB_OUTPUT"
+        python3 -I "$GITHUB_ACTION_PATH/prepare.py" "$GITHUB_WORKSPACE/$DIRECTORY" "$COUNT" > "$work/modules.txt"
+        mapfile -t modules < "$work/modules.txt"
+        sha256sum -- "${modules[@]}" > "$work/inputs.sha256"
+        if (( GITHUB_RUN_ATTEMPT > 1 )); then
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name' > "$work/previous"
+          if grep -Fxq "signing-attempt-$TARGET" "$work/previous"; then
+            echo "::error::This build already reached signing for $TARGET. Reuse its signed output."
+            exit 1
+          fi
+        fi
+        bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
+    - name: Install KeyLocker without signing an input file
+      id: keylocker
+      uses: digicert/code-signing-software-trust-action@fae23a455ba4bde62b64fd7cb2f81ade788f5a95
+      with:
+        use-github-caching-service: false
+    - name: Record this signing attempt before the first paid operation
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: signing-attempt-${{ inputs.target }}
+        path: ${{ steps.prepare.outputs.work }}/inputs.sha256
+        if-no-files-found: error
+    - name: Sign each module once and verify every file
+      shell: bash
+      env:
+        WORK: ${{ steps.prepare.outputs.work }}
+        PKCS11_CONFIG: ${{ steps.keylocker.outputs.PKCS11_CONFIG }}
+        SM_HOST: ${{ inputs.host }}
+        SM_API_KEY: ${{ inputs.api-key }}
+        SM_CLIENT_CERT_FILE_B64: ${{ inputs.client-cert }}
+        SM_CLIENT_CERT_PASSWORD: ${{ inputs.client-password }}
+        SM_KEYPAIR_ALIAS: ${{ inputs.alias }}
+      run: bash "$GITHUB_ACTION_PATH/sign.sh" "$WORK"
