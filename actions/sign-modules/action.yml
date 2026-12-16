@@ -43,22 +43,35 @@ runs:
         mkdir -m 700 "$work"
         echo "work=$work" >> "$GITHUB_OUTPUT"
         python3 -I "$GITHUB_ACTION_PATH/prepare.py" "$GITHUB_WORKSPACE/$DIRECTORY" "$COUNT" > "$work/modules.txt"
-        mapfile -t modules < "$work/modules.txt"
-        sha256sum -- "${modules[@]}" > "$work/inputs.sha256"
+        (cd "$GITHUB_WORKSPACE/$DIRECTORY" && sha256sum -- *.unsigned.modl) > "$work/inputs.sha256"
         if (( GITHUB_RUN_ATTEMPT > 1 )); then
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name' > "$work/previous"
-          if grep -Fxq "signing-attempt-$TARGET" "$work/previous"; then
-            echo "::error::This build already reached signing for $TARGET. Reuse its signed output."
-            exit 1
+          if grep -Fxq -e "signing-attempt-$TARGET" -e "verified-$TARGET" "$work/previous"; then
+            if ! grep -Fxq "verified-$TARGET" "$work/previous"; then
+              echo "::error::This build already reached signing for $TARGET but no verified output is available."
+              exit 1
+            fi
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "signing-attempt-$TARGET" -D "$work/original"
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "verified-$TARGET" -D "$work/verified"
+            cmp "$work/inputs.sha256" "$work/original/inputs.sha256" || {
+              echo "::error::The rebuilt inputs changed. Recover verified-$TARGET from this run instead."
+              exit 1
+            }
+            bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
+            bash "$GITHUB_ACTION_PATH/restore.sh" "$work"
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
         fi
         bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
     - name: Install KeyLocker without signing an input file
       id: keylocker
+      if: steps.prepare.outputs.restored != 'true'
       uses: digicert/code-signing-software-trust-action@fae23a455ba4bde62b64fd7cb2f81ade788f5a95
       with:
         use-github-caching-service: false
     - name: Record this signing attempt before the first paid operation
+      if: steps.prepare.outputs.restored != 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: signing-attempt-${{ inputs.target }}
@@ -66,6 +79,7 @@ runs:
         if-no-files-found: error
     - name: Sign each module once and verify every file
       shell: bash
+      if: steps.prepare.outputs.restored != 'true'
       env:
         WORK: ${{ steps.prepare.outputs.work }}
         PKCS11_CONFIG: ${{ steps.keylocker.outputs.PKCS11_CONFIG }}
@@ -75,3 +89,11 @@ runs:
         SM_CLIENT_CERT_PASSWORD: ${{ inputs.client-password }}
         SM_KEYPAIR_ALIAS: ${{ inputs.alias }}
       run: bash "$GITHUB_ACTION_PATH/sign.sh" "$WORK"
+    - name: Save verified modules before publication
+      if: steps.prepare.outputs.restored != 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: verified-${{ inputs.target }}
+        path: ${{ steps.prepare.outputs.work }}/verified/*.modl
+        if-no-files-found: error
+        compression-level: 0

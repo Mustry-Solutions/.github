@@ -53,6 +53,10 @@ class SignModules {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("--verify")) {
+            verify(Path.of(args[1]), Path.of(args[2]), Files.readAllBytes(Path.of("chain.p7b")));
+            return;
+        }
         var provider = Security.getProvider("SunPKCS11").configure(System.getenv("PKCS11_CONFIG"));
         Security.addProvider(provider);
         var store = KeyStore.getInstance("PKCS11", provider);

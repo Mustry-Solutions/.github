@@ -14,11 +14,12 @@ smctl certificate download --keypair-alias="$SM_KEYPAIR_ALIAS" --chain --format=
 shopt -s nullglob
 pem=(chain/*.pem)
 [[ ${#pem[@]} == 1 ]]
-# Verify the leaf against the trusted DigiCert root before spending a signature.
-openssl verify -trusted /etc/ssl/certs/DigiCert_Trusted_Root_G4.pem -untrusted "${pem[0]}" "${pem[0]}"
-openssl x509 -in "${pem[0]}" -noout -subject -nameopt RFC2253 | grep -Eq '(^|,)O=Mustry Solutions BV(,|$)'
-openssl x509 -in "${pem[0]}" -noout -ext extendedKeyUsage | grep -F 'Code Signing'
+bash "$GITHUB_ACTION_PATH/verify-chain.sh" "${pem[0]}"
 openssl crl2pkcs7 -nocrl -certfile "${pem[0]}" -outform DER -out chain.p7b
-sha256sum -c inputs.sha256
 mapfile -t modules < modules.txt
+(cd "$(dirname "${modules[0]}")" && sha256sum -c "$OLDPWD/inputs.sha256")
 java -cp .:signer.jar:io.jar SignModules chain.p7b "${modules[@]}"
+mkdir verified
+for input in "${modules[@]}"; do
+  cp -- "${input%.unsigned.modl}.modl" verified/
+done

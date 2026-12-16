@@ -1,4 +1,5 @@
 """Validate the entire set before allowing a single KeyLocker operation."""
+import io
 import os
 import re
 import sys
@@ -29,6 +30,11 @@ def modules(directory, count):
                 allowed.add(license_file)
             if set(names) != allowed or len(names) != len(allowed) or archive.testzip():
                 raise ValueError(f"Unexpected, duplicated or corrupt payload in {path}")
+            for jar in jars:
+                with archive.open(jar) as data:
+                    with zipfile.ZipFile(io.BytesIO(data.read())) as nested:
+                        if not nested.namelist() or nested.testzip():
+                            raise ValueError(f"Empty or corrupt JAR {jar}")
             target = (module.findtext("id"), module.findtext("requiredIgnitionVersion"))
             if not all(target) or target in targets:
                 raise ValueError(f"Missing or duplicate module target {target}")
