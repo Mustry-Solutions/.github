@@ -33,7 +33,8 @@ def modules(directory, count):
             for jar in jars:
                 with archive.open(jar) as data:
                     with zipfile.ZipFile(io.BytesIO(data.read())) as nested:
-                        if not nested.namelist() or nested.testzip():
+                        has_content = any(not e.is_dir() and e.file_size > 0 for e in nested.infolist())
+                        if not has_content or nested.testzip():
                             raise ValueError(f"Empty or corrupt JAR {jar}")
             target = (module.findtext("id"), module.findtext("requiredIgnitionVersion"))
             if not all(target) or target in targets:

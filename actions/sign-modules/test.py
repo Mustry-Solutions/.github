@@ -1,5 +1,8 @@
 import io
 from pathlib import Path
+import os
+import subprocess
+import yaml
 import tempfile
 import unittest
 from zipfile import BadZipFile, ZipFile
@@ -36,6 +39,32 @@ class TestModules(unittest.TestCase):
                 build(Path(d) / "a.unsigned.modl", "8.3", jar=content)
                 with self.assertRaises((BadZipFile, ValueError)):
                     modules(Path(d), 1)
+
+    def test_empty_jar_entries(self):
+        for name in ("META-INF/", "empty.txt"):
+            data = io.BytesIO()
+            with ZipFile(data, "w") as nested:
+                nested.writestr(name, b"")
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                build(Path(d) / "a.unsigned.modl", "8.3", jar=data.getvalue())
+                with self.assertRaises(ValueError):
+                    modules(Path(d), 1)
+
+    def test_missing_retry_artifacts(self):
+        action = Path(__file__).resolve().parent
+        steps = yaml.safe_load((action / "action.yml").read_text())["runs"]["steps"]
+        for listing in ("", "signing-attempt-modules", "verified-modules"):
+            with self.subTest(listing=listing), tempfile.TemporaryDirectory() as d:
+                build(Path(d) / "a.unsigned.modl", "8.3")
+                env = dict(os.environ, TARGET="modules", DIRECTORY=".", COUNT="1", RUNNER_TEMP=d,
+                           GITHUB_ACTION_PATH=str(action), GITHUB_WORKSPACE=d, GITHUB_RUN_ATTEMPT="2",
+                           GITHUB_REPOSITORY="example/modules", GITHUB_RUN_ID="1",
+                           GITHUB_OUTPUT=d + "/out", GITHUB_REF="refs/tags/v1.0", GITHUB_EVENT_NAME="push",
+                           LISTING=listing)
+                result = subprocess.run(["bash", "-c", 'gh() { echo "$LISTING"; }\n' + steps[0]["run"]],
+                                        env=env, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Refusing to sign on a rerun", result.stdout)
 
     def test_duplicate(self):
         with tempfile.TemporaryDirectory() as d:

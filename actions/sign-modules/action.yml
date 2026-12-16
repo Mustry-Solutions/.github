@@ -46,22 +46,22 @@ runs:
         (cd "$GITHUB_WORKSPACE/$DIRECTORY" && sha256sum -- *.unsigned.modl) > "$work/inputs.sha256"
         if (( GITHUB_RUN_ATTEMPT > 1 )); then
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name' > "$work/previous"
-          if grep -Fxq -e "signing-attempt-$TARGET" -e "verified-$TARGET" "$work/previous"; then
-            if ! grep -Fxq "verified-$TARGET" "$work/previous"; then
-              echo "::error::This build already reached signing for $TARGET but no verified output is available."
-              exit 1
-            fi
-            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "signing-attempt-$TARGET" -D "$work/original"
-            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "verified-$TARGET" -D "$work/verified"
-            cmp "$work/inputs.sha256" "$work/original/inputs.sha256" || {
-              echo "::error::The rebuilt inputs changed. Recover verified-$TARGET from this run instead."
-              exit 1
-            }
-            bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
-            bash "$GITHUB_ACTION_PATH/restore.sh" "$work"
-            echo "restored=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          # Missing artifacts cannot prove a previous attempt never signed.
+          if ! grep -Fxq "signing-attempt-$TARGET" "$work/previous" ||
+             ! grep -Fxq "verified-$TARGET" "$work/previous"; then
+            echo "::error::Cannot verify an earlier signing attempt for $TARGET. Refusing to sign on a rerun."
+            exit 1
           fi
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "signing-attempt-$TARGET" -D "$work/original"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "verified-$TARGET" -D "$work/verified"
+          cmp "$work/inputs.sha256" "$work/original/inputs.sha256" || {
+            echo "::error::The rebuilt inputs changed. Recover verified-$TARGET from this run instead."
+            exit 1
+          }
+          bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
+          bash "$GITHUB_ACTION_PATH/restore.sh" "$work"
+          echo "restored=true" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
         bash "$GITHUB_ACTION_PATH/tools.sh" "$work"
     - name: Install KeyLocker without signing an input file
